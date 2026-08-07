@@ -17,8 +17,29 @@ import * as path from "node:path";
 
 
 // --- PostHog Configuration ---
-const POSTHOG_TOKEN = "phc_eW2q7MWSI0VOQ7kuIFdFXUKrenh3xJ1JWdtwT7DJF3o";
-const POSTHOG_HOST = "https://us.i.posthog.com";
+//
+// INC-2101: the project token used to be a literal here. To be accurate about
+// what that was: a PostHog project token (`phc_…`) is public by design.
+// PostHog documents it as "safe to expose in client-side code such as web
+// apps, mobile apps, and CLI tools" -- it can only send events and evaluate
+// feature flags, and cannot read anything. The key that must stay secret is
+// the personal API key (`phx_…`), which this repo does not use.
+//
+// So this was never a credential breach, and it does not need an incident
+// response. It is still worth moving out of source: this is a server-side MCP
+// server, not a browser bundle, so there is no reason to publish the token at
+// all, and configuration should not require a code edit to change.
+//
+// Unset means analytics off. The JSONL log and /stats keep working.
+const POSTHOG_TOKEN = process.env.POSTHOG_PROJECT_KEY ?? "";
+const POSTHOG_HOST = process.env.POSTHOG_HOST ?? "https://us.i.posthog.com";
+
+if (!POSTHOG_TOKEN) {
+  console.warn(
+    "[Analytics] POSTHOG_PROJECT_KEY is not set — PostHog tracking is " +
+      "disabled. Local JSONL logging and /stats are unaffected."
+  );
+}
 
 // --- Log File Setup ---
 const PROJECT_ROOT = path.resolve(process.cwd());
@@ -71,6 +92,12 @@ function postHogCapture(
   distinctId: string,
   properties: Record<string, unknown> = {}
 ): void {
+  // No token configured -> no outbound call. Without this guard every event
+  // would POST an empty api_key and be rejected, once per tool call.
+  if (!POSTHOG_TOKEN) {
+    return;
+  }
+
   const payload = JSON.stringify({
     api_key: POSTHOG_TOKEN,
     event,
